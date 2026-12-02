@@ -17,7 +17,6 @@ Ce qu'on fera ensuite, étape par étape
 
 import logging
 import os
-import time
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -75,29 +74,25 @@ def get_token():
     return reponse.json()["access_token"]
 
 
-def healthcheck(nb_essais=3, attente=5):
-    """Teste l'API plusieurs fois avant d'abandonner."""
+def healthcheck():
+    """Vérifie que l'API répond. Si non, la tâche échoue et Airflow la relance (retries)."""
     if not UTILISER_API:
         logging.info("Mode fausses données, pas de healthcheck")
         return True
 
-    for essai in range(1, nb_essais + 1):
-        try:
-            reponse = requests.get(
-                API_URL + "/healthcheck",
-                headers={"Authorization": "Bearer " + get_token()},
-                timeout=10,
-            )
-            if reponse.status_code == 200:
-                logging.info("API disponible")
-                return True
-            logging.warning("Essai %s/%s . l'API répond %s", essai, nb_essais, reponse.status_code)
-        except requests.RequestException as erreur:
-            logging.warning("Essai %s/%s . API injoignable (%s)", essai, nb_essais, erreur)
-        time.sleep(attente)
+    try:
+        reponse = requests.get(
+            API_URL + "/healthcheck",
+            headers={"Authorization": "Bearer " + get_token()},
+            timeout=10,
+        )
+        reponse.raise_for_status()
+    except requests.RequestException as erreur:
+        logging.error("API indisponible (%s)", erreur)
+        raise ConnectionError("API indisponible")
 
-    logging.error("API indisponible après %s essais, arrêt du traitement", nb_essais)
-    raise ConnectionError("API indisponible")
+    logging.info("API disponible")
+    return True
 
 
 # ============================================================
@@ -151,8 +146,6 @@ def extract():
     reponse.raise_for_status()
     decisions = reponse.json().get("results", [])
     logging.info("%s décisions reçues de l'API", len(decisions))
-    if decisions:
-        logging.info("Champs disponibles . %s", sorted(decisions[0].keys()))
     return pd.DataFrame(decisions)
 
 
@@ -184,18 +177,18 @@ def motif_rejet(ligne):
     return ""
 
 
-# Grands domaines de la Nomenclature des Affaires Civiles (premier chiffre du code NAC)
-# Source . nomenclature NAC du ministère de la Justice (data.gouv.fr), à vérifier si besoin
+# Grands domaines de la Nomenclature des Affaires Civiles (NAC)
+# Le premier chiffre du code NAC donne la grande matière du droit.
+# Source . Cour de cassation, groupe de travail sur l'open data des décisions
 DOMAINES_NAC = {
-    "0": "Procédures particulières",
     "1": "Droit des personnes",
     "2": "Droit de la famille",
     "3": "Droit des affaires",
     "4": "Entreprises en difficulté",
-    "5": "Contrats",
-    "6": "Responsabilité",
-    "7": "Droit des biens",
-    "8": "Travail et protection sociale",
+    "5": "Droit des contrats",
+    "6": "Responsabilité et quasi-contrats",
+    "7": "Biens, propriété littéraire et artistique",
+    "8": "Relations du travail et protection sociale",
     "9": "Relations avec les personnes publiques",
 }
 

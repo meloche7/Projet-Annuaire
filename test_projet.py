@@ -46,8 +46,8 @@ def test_code_nac():
 
 
 def test_domaine():
-    assert domaine("80J") == "Travail et protection sociale"
-    assert domaine("50D") == "Contrats"
+    assert domaine("80J") == "Relations du travail et protection sociale"
+    assert domaine("50D") == "Droit des contrats"
 
 
 def test_doublon_rejete(bonne_decision):
