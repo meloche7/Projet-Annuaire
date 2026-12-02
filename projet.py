@@ -1,0 +1,288 @@
+"""
+Projet UE12 - Veille mensuelle des décisions de la cour d'appel de Poitiers, par chambre
+Source . API JUDILIBRE (Cour de cassation) du catalogue PISTE
+
+Pour lancer
+    pip install pandas openpyxl requests python-dotenv
+    python3 projet.py
+
+Par défaut le script tourne avec des fausses données (UTILISER_API = False).
+Il fonctionne donc tout de suite, sans appeler l'API.
+
+Ce qu'on fera ensuite, étape par étape
+    A. Brancher la vraie API (passer UTILISER_API à True)
+    B. Ajouter des tests pytest sur les contrôles qualité
+    C. Mettre les fonctions dans un DAG Airflow avec envoi du mail
+"""
+
+import logging
+import os
+import time
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+
+# ============================================================
+# 0. CONFIGURATION
+# ============================================================
+
+load_dotenv()  # lit le fichier .env (les secrets ne sont jamais dans le code)
+
+UTILISER_API = True               # False = fausses données, True = vraie API
+JURIDICTION = "ca"                # ca = cour d'appel
+SIEGE = "ca_poitiers"             # cour d'appel de Poitiers
+FICHIER_SORTIE = "output/decisions_ca_poitiers.xlsx"
+
+TOKEN_URL = "https://sandbox-oauth.piste.gouv.fr/api/oauth/token"
+API_URL = "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v1.0"
+
+logging.basicConfig(
+    format="%(asctime)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+
+
+def mois_precedent():
+    """Renvoie le premier et le dernier jour du mois précédent."""
+    premier_du_mois = date.today().replace(day=1)
+    fin = premier_du_mois - timedelta(days=1)
+    debut = fin.replace(day=1)
+    return debut.isoformat(), fin.isoformat()
+
+
+# ============================================================
+# 1. RISQUE RETARDS / PANNES . vérifier que l'API répond
+# ============================================================
+
+def get_token():
+    """Demande un jeton d'accès à PISTE avec les identifiants du .env."""
+    reponse = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "client_credentials",
+            "client_id": os.getenv("PISTE_CLIENT_ID"),
+            "client_secret": os.getenv("PISTE_CLIENT_SECRET"),
+            "scope": "openid",
+        },
+        timeout=10,
+    )
+    reponse.raise_for_status()
+    return reponse.json()["access_token"]
+
+
+def healthcheck(nb_essais=3, attente=5):
+    """Teste l'API plusieurs fois avant d'abandonner."""
+    if not UTILISER_API:
+        logging.info("Mode fausses données, pas de healthcheck")
+        return True
+
+    for essai in range(1, nb_essais + 1):
+        try:
+            reponse = requests.get(
+                API_URL + "/healthcheck",
+                headers={"Authorization": "Bearer " + get_token()},
+                timeout=10,
+            )
+            if reponse.status_code == 200:
+                logging.info("API disponible")
+                return True
+            logging.warning("Essai %s/%s . l'API répond %s", essai, nb_essais, reponse.status_code)
+        except requests.RequestException as erreur:
+            logging.warning("Essai %s/%s . API injoignable (%s)", essai, nb_essais, erreur)
+        time.sleep(attente)
+
+    logging.error("API indisponible après %s essais, arrêt du traitement", nb_essais)
+    raise ConnectionError("API indisponible")
+
+
+# ============================================================
+# 2. EXTRACT . récupérer les décisions du mois
+# ============================================================
+
+def fausses_donnees():
+    """Petit jeu de test avec des décisions fictives, dont quelques erreurs exprès."""
+    return pd.DataFrame([
+        {"id": "a01", "decision_date": "2026-11-03", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "80J", "number": "24/00101", "solution": "Confirmation", "themes": ["Contrat de travail"]},
+        {"id": "a02", "decision_date": "2026-11-05", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "soc", "nac": "80M", "number": "24/00102", "solution": "Infirmation", "themes": ["Licenciement"]},
+        {"id": "a03", "decision_date": "2026-11-07", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "50D", "number": "24/00103", "solution": "Confirmation", "themes": ["Assurance"]},
+        {"id": "a04", "decision_date": "2026-11-12", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "50D", "number": "24/00104", "solution": "Confirmation", "themes": ["Assurance"]},
+        {"id": "a05", "decision_date": "2026-11-14", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "fam", "nac": "28A", "number": "24/00105", "solution": "Infirmation partielle", "themes": ["Divorce"]},
+        {"id": "a06", "decision_date": "2026-11-19", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "soc", "nac": "80J", "number": "24/00106", "solution": "Confirmation", "themes": ["Licenciement"]},
+        {"id": "a07", "decision_date": "2026-11-21", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "com", "nac": "38E", "number": "24/00107", "solution": "Confirmation", "themes": []},
+        {"id": "a08", "decision_date": "2026-11-26", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "72D", "number": "24/00108", "solution": "Infirmation", "themes": ["Bail"]},
+        # --- lignes fausses pour la démo qualité ---
+        {"id": "",    "decision_date": "2026-11-10", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "72D", "number": "24/00109", "solution": "Confirmation", "themes": ["Bail"]},
+        {"id": "a10", "decision_date": "10/11/2026", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "72D", "number": "24/00110", "solution": "Confirmation", "themes": ["Bail"]},
+        {"id": "a11", "decision_date": "2030-01-01", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "72D", "number": "24/00111", "solution": "Confirmation", "themes": ["Bail"]},
+        {"id": "a12", "decision_date": "2026-11-15", "jurisdiction": "ca", "location": "ca_bordeaux", "chamber": "civ", "nac": "72D", "number": "24/00112", "solution": "Confirmation", "themes": ["Bail"]},
+        {"id": "a03", "decision_date": "2026-11-07", "jurisdiction": "ca", "location": "ca_poitiers", "chamber": "civ", "nac": "50D", "number": "24/00103", "solution": "Confirmation", "themes": ["Assurance"]},
+    ])
+
+
+def extract():
+    """Renvoie un DataFrame avec une ligne par décision du mois précédent."""
+    if not UTILISER_API:
+        logging.info("Extraction depuis les fausses données")
+        return fausses_donnees()
+
+    debut, fin = mois_precedent()
+    logging.info("Extraction des décisions du %s au %s", debut, fin)
+    reponse = requests.get(
+        API_URL + "/export",
+        headers={"Authorization": "Bearer " + get_token()},
+        params={
+            "jurisdiction": JURIDICTION,
+            "location": SIEGE,
+            "date_start": debut,
+            "date_end": fin,
+            "batch": 0,          # numéro du lot (0 = le premier)
+            "batch_size": 1000,
+        },
+        timeout=30,
+    )
+    if reponse.status_code != 200:
+        # Affiche le message de l'API pour comprendre l'erreur
+        logging.error("L'API a refusé la requête (%s) . %s", reponse.status_code, reponse.text[:500])
+    reponse.raise_for_status()
+    decisions = reponse.json().get("results", [])
+    logging.info("%s décisions reçues de l'API", len(decisions))
+    if decisions:
+        logging.info("Champs disponibles . %s", sorted(decisions[0].keys()))
+    return pd.DataFrame(decisions)
+
+
+# ============================================================
+# 3. TRANSFORM . RISQUE FORMAT / QUALITÉ
+# ============================================================
+
+def date_valide(texte):
+    """Vrai si la date est au format AAAA-MM-JJ et pas dans le futur."""
+    try:
+        jour = datetime.strptime(str(texte), "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    return jour <= date.today()
+
+
+def motif_rejet(ligne):
+    """Renvoie la raison du rejet, ou une chaîne vide si la ligne est bonne."""
+    if not ligne["id"]:
+        return "Identifiant manquant"
+    if not date_valide(ligne["decision_date"]):
+        return "Date invalide ou dans le futur"
+    if ligne["jurisdiction"] != JURIDICTION or ligne["location"] != SIEGE:
+        return "Mauvaise juridiction"
+    if not ligne["chamber"]:
+        return "Chambre manquante"
+    if not nac_valide(ligne["nac"]):
+        return "Code NAC manquant ou mal formé"
+    return ""
+
+
+# Grands domaines de la Nomenclature des Affaires Civiles (premier chiffre du code NAC)
+# Source . nomenclature NAC du ministère de la Justice (data.gouv.fr), à vérifier si besoin
+DOMAINES_NAC = {
+    "0": "Procédures particulières",
+    "1": "Droit des personnes",
+    "2": "Droit de la famille",
+    "3": "Droit des affaires",
+    "4": "Entreprises en difficulté",
+    "5": "Contrats",
+    "6": "Responsabilité",
+    "7": "Droit des biens",
+    "8": "Travail et protection sociale",
+    "9": "Relations avec les personnes publiques",
+}
+
+
+def nac_valide(code):
+    """Vrai si le code NAC a le bon format . 2 chiffres puis 1 lettre (ex. 80J)."""
+    code = str(code)
+    return len(code) == 3 and code[:2].isdigit() and code[2].isalpha()
+
+
+def domaine(code):
+    """Traduit un code NAC en grand domaine du droit."""
+    return DOMAINES_NAC.get(str(code)[0], "Inconnu")
+
+
+def transform(df):
+    """Contrôle la qualité. Renvoie (bonnes lignes, rejets)."""
+    logging.info("Lignes reçues . %s", len(df))
+    if df.empty:
+        raise ValueError("Aucune décision reçue, rien à envoyer")
+
+    colonnes = ["id", "decision_date", "jurisdiction", "location", "chamber", "nac", "number", "solution"]
+    df = df.reindex(columns=colonnes).copy()   # garde seulement les champs utiles
+    df["motif_rejet"] = df.apply(motif_rejet, axis=1)
+
+    # Doublons . même identifiant vu deux fois, on garde le premier
+    doublons = df.duplicated(subset="id", keep="first") & (df["motif_rejet"] == "")
+    df.loc[doublons, "motif_rejet"] = "Doublon"
+
+    rejets = df[df["motif_rejet"] != ""]
+    bonnes = df[df["motif_rejet"] == ""].drop(columns="motif_rejet")
+
+    for _, ligne in rejets.iterrows():
+        logging.warning("Ligne rejetée (%s) . %s", ligne["number"], ligne["motif_rejet"])
+
+    # Coupe-circuit . trop de rejets = données pas fiables, on n'envoie rien
+    taux = len(rejets) / len(df)
+    if taux > 0.5:
+        raise ValueError(f"{taux:.0%} de lignes rejetées, données jugées non fiables")
+
+    bonnes["domaine"] = bonnes["nac"].apply(domaine)
+    logging.info("Lignes valides . %s, rejetées . %s", len(bonnes), len(rejets))
+    return bonnes, rejets
+
+
+# ============================================================
+# 4. LOAD . écrire l'Excel
+# ============================================================
+
+def load(bonnes, rejets):
+    """Ecrit un Excel avec 3 onglets."""
+    os.makedirs("output", exist_ok=True)
+
+    par_chambre = (
+        bonnes.groupby("chamber")
+        .size()
+        .reset_index(name="nb_decisions")
+        .sort_values("nb_decisions", ascending=False)
+    )
+
+    # Grand domaine du droit (déduit du code NAC)
+    par_domaine = (
+        bonnes.groupby("domaine")
+        .size()
+        .reset_index(name="nb_decisions")
+        .sort_values("nb_decisions", ascending=False)
+    )
+
+    with pd.ExcelWriter(FICHIER_SORTIE) as fichier:
+        par_domaine.to_excel(fichier, sheet_name="Par domaine", index=False)
+        par_chambre.to_excel(fichier, sheet_name="Par chambre", index=False)
+        bonnes.to_excel(fichier, sheet_name="Decisions", index=False)
+        rejets.astype(str).to_excel(fichier, sheet_name="Rejets", index=False)
+
+    logging.info("Excel écrit . %s", FICHIER_SORTIE)
+    print(par_domaine.to_string(index=False))
+    print()
+    print(par_chambre.to_string(index=False))
+
+
+# ============================================================
+# 5. PIPELINE COMPLET
+# ============================================================
+
+def pipeline():
+    healthcheck()
+    df = extract()
+    bonnes, rejets = transform(df)
+    load(bonnes, rejets)
+
+
+if __name__ == "__main__":
+    pipeline()
