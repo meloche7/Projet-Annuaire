@@ -32,13 +32,22 @@ DOSSIER = os.path.dirname(os.path.abspath(__file__))
 
 load_dotenv(os.path.join(DOSSIER, ".env"))  # lit le .env (les secrets ne sont jamais dans le code)
 
-UTILISER_API = True               # False = fausses données, True = vraie API
+# Scénario de démo, choisi dans le .env (SCENARIO=...)
+#   normal        . vraie API, tout va bien
+#   qualite       . fausses données avec quelques erreurs (rejetées, le reste part)
+#   qualite_grave . fausses données presque toutes fausses (coupe-circuit, rien ne part)
+#   panne         . mauvaise adresse d'API (le healthcheck échoue)
+SCENARIO = os.getenv("SCENARIO", "normal")
+
+UTILISER_API = SCENARIO in ("normal", "panne")   # sinon, fausses données
 JURIDICTION = "ca"                # ca = cour d'appel
 SIEGE = "ca_poitiers"             # cour d'appel de Poitiers
 FICHIER_SORTIE = os.path.join(DOSSIER, "output", "decisions_ca_poitiers.xlsx")
 
 TOKEN_URL = "https://sandbox-oauth.piste.gouv.fr/api/oauth/token"
 API_URL = "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v1.0"
+if SCENARIO == "panne":
+    API_URL = "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v0.0"  # adresse qui n'existe pas
 
 logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s",
@@ -121,9 +130,14 @@ def fausses_donnees():
 
 def extract():
     """Renvoie un DataFrame avec une ligne par décision du mois précédent."""
+    logging.info("Scénario . %s", SCENARIO)
     if not UTILISER_API:
         logging.info("Extraction depuis les fausses données")
-        return fausses_donnees()
+        df = fausses_donnees()
+        if SCENARIO == "qualite_grave":
+            # on ne garde que 2 bonnes lignes, toutes les erreurs restent
+            df = pd.concat([df.iloc[:2], df.iloc[8:]], ignore_index=True)
+        return df
 
     debut, fin = mois_precedent()
     logging.info("Extraction des décisions du %s au %s", debut, fin)
