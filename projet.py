@@ -28,12 +28,15 @@ from dotenv import load_dotenv
 # 0. CONFIGURATION
 # ============================================================
 
-load_dotenv()  # lit le fichier .env (les secrets ne sont jamais dans le code)
+# Dossier du projet (utile quand Airflow lance le script depuis ailleurs)
+DOSSIER = os.path.dirname(os.path.abspath(__file__))
+
+load_dotenv(os.path.join(DOSSIER, ".env"))  # lit le .env (les secrets ne sont jamais dans le code)
 
 UTILISER_API = True               # False = fausses données, True = vraie API
 JURIDICTION = "ca"                # ca = cour d'appel
 SIEGE = "ca_poitiers"             # cour d'appel de Poitiers
-FICHIER_SORTIE = "output/decisions_ca_poitiers.xlsx"
+FICHIER_SORTIE = os.path.join(DOSSIER, "output", "decisions_ca_poitiers.xlsx")
 
 TOKEN_URL = "https://sandbox-oauth.piste.gouv.fr/api/oauth/token"
 API_URL = "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v1.0"
@@ -244,7 +247,7 @@ def transform(df):
 
 def load(bonnes, rejets):
     """Ecrit un Excel avec 3 onglets."""
-    os.makedirs("output", exist_ok=True)
+    os.makedirs(os.path.join(DOSSIER, "output"), exist_ok=True)
 
     par_chambre = (
         bonnes.groupby("chamber")
