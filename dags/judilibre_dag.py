@@ -16,9 +16,16 @@ from airflow.providers.standard.operators.python import PythonOperator
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import projet  # noqa: E402
 
-# Destinataire lu dans le .env (pas d'adresse mail en dur sur GitHub)
-DESTINATAIRE = os.getenv("MAIL_DESTINATAIRE", "")
+# Destinataire lu dans le .env 
+def lire_adresses(nom_variable, defaut=""):
+    """Lit une liste d'adresses séparées par des virgules dans le .env."""
+    valeur = os.getenv(nom_variable, defaut)
+    return [a.strip() for a in valeur.split(",") if a.strip()]
 
+
+# Adresses lues dans le .env
+DESTINATAIRES = lire_adresses("MAIL_DESTINATAIRE")   # reçoivent l'Excel
+ADMIN = lire_adresses("MAIL_ADMIN") or DESTINATAIRES  # reçoit les alertes
 
 def etl_pipeline():
     """Enchaîne les 3 étapes de l'ETL, comme dans le TD3 (partie 3.5.1)."""
@@ -54,7 +61,8 @@ with DAG(
 
     email_task = EmailOperator(
         task_id="envoi_mail",
-        to=DESTINATAIRE,
+        to=[],
+        bcc=DESTINATAIRES,
         subject="Décisions de la cour d'appel de Poitiers du mois",
         html_content="Bonjour,<br>Vous trouverez ci-joint les décisions du mois, "
                      "classées par domaine et par chambre.",
@@ -63,7 +71,7 @@ with DAG(
 
     alerte_task = EmailOperator(
         task_id="mail_alerte",
-        to=DESTINATAIRE,
+        to=ADMIN,
         subject="ECHEC du pipeline Judilibre",
         html_content="Le pipeline a échoué. Aucun fichier n'a été envoyé.<br>"
                      "Voir les logs dans Airflow.",
