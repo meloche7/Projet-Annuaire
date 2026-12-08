@@ -1,18 +1,35 @@
 """
-Projet UE12 - Veille mensuelle des décisions de la cour d'appel de Poitiers, par chambre
-Source . API JUDILIBRE (Cour de cassation) du catalogue PISTE
+Projet UE12 - Qualité, intégrité et disponibilité des données
 
-Pour lancer
-    pip install pandas openpyxl requests python-dotenv
+Veille mensuelle des décisions de la cour d'appel de Poitiers,
+par chambre et par domaine juridique.
+
+Source : API JUDILIBRE (Cour de cassation), catalogue PISTE.
+
+Objectifs :
+    - Vérifier la disponibilité de l'API.
+    - Récupérer les décisions judiciaires du mois précédent.
+    - Contrôler la qualité et l'intégrité des données.
+    - Identifier les doublons et isoler les données incorrectes.
+    - Générer un fichier Excel de synthèse.
+
+Installation :
+    pip install -r requirements.txt
+
+Exécution manuelle :
     python3 projet.py
 
-Par défaut le script tourne avec des fausses données (UTILISER_API = False).
-Il fonctionne donc tout de suite, sans appeler l'API.
+Scénarios configurables dans le fichier .env :
+    normal        : utilisation de la vraie API (par défaut).
+    qualite       : simulation de données partiellement incorrectes.
+    qualite_grave : simulation d'un taux de rejet supérieur à 50 %.
+    panne         : simulation d'une indisponibilité de l'API.
 
-Ce qu'on fera ensuite, étape par étape
-    A. Brancher la vraie API (passer UTILISER_API à True)
-    B. Ajouter des tests pytest sur les contrôles qualité
-    C. Mettre les fonctions dans un DAG Airflow avec envoi du mail
+Les contrôles qualité sont vérifiés par des tests unitaires
+dans test_projet.py.
+
+L'automatisation mensuelle, les relances et les envois de mails
+sont gérés par Apache Airflow dans dags/judilibre_dag.py.
 """
 
 import logging
